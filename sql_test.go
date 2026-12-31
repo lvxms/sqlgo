@@ -142,14 +142,21 @@ func pluginCases(dbName string) []pluginAPICase {
 		{
 			name: "SqlExecMulti",
 			call: func(p ...*SqlPlugin) error {
-				_, _, err := SqlExecMulti("noop", nil, p...)
+				_, _, _, err := SqlExecMulti("noop", nil, p...)
+				return err
+			},
+		},
+		{
+			name: "SqlExecArray",
+			call: func(p ...*SqlPlugin) error {
+				_, _, _, err := SqlExecArray([]string{"noop"}, nil, p...)
 				return err
 			},
 		},
 		{
 			name: "SqlExecBat",
 			call: func(p ...*SqlPlugin) error {
-				_, _, err := SqlExecBat([]SqlNode{{SqlId: "noop"}}, p...)
+				_, _, _, err := SqlExecBat([]SqlNode{{SqlId: "noop"}}, p...)
 				return err
 			},
 		},
@@ -420,8 +427,15 @@ func TestExecSQLAndQuerySQL(t *testing.T) {
 
 	sqlTpl := `update t {set(., "id,name,@@uptime", "id")} where id=#{.id}`
 	lastID, rowsAffected, err = ExecSQL(sqlTpl, dbName, map[string]any{"id": 1, "name": "go1.28", "uptime": "2026-12-29 23:52:00"})
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
 
-	data, cnt, err := QuerySQL(`select id, name from t where name = '{.name}'`, dbName, map[string]any{"name": "go"})
+	if rowsAffected != 1 {
+		t.Errorf("update rowsAffected = %d, want 1", rowsAffected)
+	}
+
+	data, cnt, err := QuerySQL(`select id, name from t where name = '{.name}'`, dbName, map[string]any{"name": "go1.28"})
 	if err != nil {
 		t.Fatalf("query: %v", err)
 	}
@@ -430,8 +444,8 @@ func TestExecSQLAndQuerySQL(t *testing.T) {
 		t.Fatalf("cnt = %d, want 1", cnt)
 	}
 
-	if data[0]["name"] != "go" {
-		t.Errorf("name = %v, want go", data[0]["name"])
+	if data[0]["name"] != "go1.28" {
+		t.Errorf("name = %v, want go1.28", data[0]["name"])
 	}
 
 	first, err := QueryFirstSQL(`select id, name from t`, dbName, nil)
@@ -439,8 +453,8 @@ func TestExecSQLAndQuerySQL(t *testing.T) {
 		t.Fatalf("query first: %v", err)
 	}
 
-	if first["name"] != "go" {
-		t.Errorf("first name = %v, want go", first["name"])
+	if first["name"] != "go1.28" {
+		t.Errorf("first name = %v, want go1.28", first["name"])
 	}
 
 	num, err := ScalarSQL(`select count(*) from t`, dbName, nil)
@@ -598,13 +612,13 @@ func TestSqlExecMultiAndBat(t *testing.T) {
 	SetSQL("ins1", dbName, "", "", "", "", "", `insert into t(name) values('{.name}')`, nil)
 	SetSQL("ins2", dbName, "", "", "", "", "", `insert into t(name) values('fixed')`, nil)
 
-	total, resultMap, err := SqlExecMulti("ins1, ins2", map[string]any{"name": "go"})
+	total, noAffs, resultMap, err := SqlExecMulti("ins1, ins2", map[string]any{"name": "go"})
 	if err != nil {
 		t.Fatalf("SqlExecMulti: %v", err)
 	}
 
-	if total != 2 {
-		t.Errorf("total = %d, want 2", total)
+	if total != 2 || noAffs != 0 {
+		t.Errorf("total = %d, noAffs = %d, want 2, 0", total, noAffs)
 	}
 
 	for _, id := range []string{"ins1", "ins2"} {
@@ -619,17 +633,27 @@ func TestSqlExecMultiAndBat(t *testing.T) {
 		{SqlId: "   ", SqlArg: nil},
 	}
 
-	total, resultMap, err = SqlExecBat(nodes)
+	total, noAffs, resultMap, err = SqlExecBat(nodes)
 	if err != nil {
 		t.Fatalf("SqlExecBat: %v", err)
 	}
 
-	if total != 2 {
-		t.Errorf("bat total = %d, want 2", total)
+	if total != 2 || noAffs != 0 {
+		t.Errorf("bat total = %d, noAffs = %d, want 2, 0", total, noAffs)
 	}
 
 	if len(resultMap) != 2 {
 		t.Errorf("bat resultMap = %v, want 2 entries", resultMap)
+	}
+
+	// 无影响行数的语句应计入 noAffs
+	SetSQL("noop", dbName, "", "", "", "", "", `update t set name = name where 1=0`, nil)
+	total, noAffs, resultMap, err = SqlExecArray([]string{"noop", "ins2", ""}, nil)
+	if err != nil {
+		t.Fatalf("SqlExecArray: %v", err)
+	}
+	if total != 1 || noAffs != 1 || len(resultMap) != 2 {
+		t.Errorf("SqlExecArray = (%d, %d, %v), want (1, 1, 2 entries)", total, noAffs, resultMap)
 	}
 }
 
@@ -644,7 +668,7 @@ func TestSqlExecBatRollback(t *testing.T) {
 	SetSQL("insOk", dbName, "", "", "", "", "", `insert into t(name) values('ok')`, nil)
 	SetSQL("insBad", dbName, "", "", "", "", "", `insert into not_exist(name) values('bad')`, nil)
 
-	total, _, err := SqlExecBat([]SqlNode{
+	total, _, _, err := SqlExecBat([]SqlNode{
 		{SqlId: "insOk"},
 		{SqlId: "insBad"},
 	})
@@ -939,7 +963,7 @@ func TestErrors(t *testing.T) {
 		t.Error("expected error for invalid template")
 	}
 
-	if _, _, err := SqlExecBat([]SqlNode{{SqlId: "no_such_sql"}}); err == nil {
+	if _, _, _, err := SqlExecBat([]SqlNode{{SqlId: "no_such_sql"}}); err == nil {
 		t.Error("expected error for unknown sqlId in batch")
 	}
 }

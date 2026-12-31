@@ -183,7 +183,7 @@ func now(env ctpl.Env) string {
 	case "postgres", "mysql", "kingbase":
 		return "now()"
 	case "sqlite":
-		return "datetime('now', 'localtime')"
+		return "datetime('now')"
 	default:
 		return fmt.Sprintf(`'func now not supported on %s db'`, dbType)
 	}
@@ -250,7 +250,7 @@ func date(env ctpl.Env, gapDay int, trunc ...bool) string {
 
 	case "sqlite":
 		if gapDay == 0 {
-			retStr = "datetime('now', 'localtime')"
+			retStr = "datetime('now')"
 		} else {
 			retStr = fmt.Sprintf(`datetime('now', '%d day')`, gapDay)
 		}
